@@ -21,7 +21,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
    app.js (or the reverse), the two disagree about which elements exist and the page can half-draw.
    When they disagree, drop the cached copies once and reload with a fresh URL. */
 
-const APP_VERSION = '2026-12-08d';
+const APP_VERSION = '2026-12-08e';
 
 const needsHeal = (() => {
   const meta = document.querySelector('meta[name="app-version"]');
@@ -326,6 +326,82 @@ async function getObservedRain(lat, lon) {
   return { end, knots };
 }
 
+/* ---------- rain this year: NOAA gauge records via ACIS (Regional Climate Centers) ----------
+   Adds up the nearest suitable weather station's daily precipitation from Jan 1 to yesterday (local dates).
+   Official airport stations are preferred; volunteer gauges are the fallback. */
+
+const ACIS = 'https://data.rcc-acis.org';
+
+async function acis(path, body) {
+  let lastErr;
+  for (let i = 0; i < 2; i++) {
+    try {
+      const r = await fetch(`${ACIS}/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (!r.ok) throw new Error(`ACIS ${r.status}`);
+      const j = await r.json();
+      if (j.error) throw new Error(j.error);
+      return j;
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr;
+}
+
+const miles = (la1, lo1, la2, lo2) => {
+  const rad = Math.PI / 180;
+  const a = Math.sin(((la2 - la1) * rad) / 2) ** 2 + Math.cos(la1 * rad) * Math.cos(la2 * rad) * Math.sin(((lo2 - lo1) * rad) / 2) ** 2;
+  return 3958.8 * 2 * Math.asin(Math.sqrt(a));
+};
+
+/* Local calendar facts for `tz` right now: today's date, yesterday's date, ms since local midnight. */
+function localDay(tz, nowMs = Date.now()) {
+  const p = {};
+  for (const x of fmt({ year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }, tz).formatToParts(new Date(nowMs))) p[x.type] = x.value;
+  const sinceMidnight = ((Number(p.hour) * 60 + Number(p.minute)) * 60 + Number(p.second)) * 1000;
+  const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const todayUtc = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day));
+  return { year: Number(p.year), today: iso(todayUtc), yesterday: iso(todayUtc - 86400e3), midnightMs: nowMs - sinceMidnight };
+}
+
+/* Returns { inches, station, miles, through, missing } or null (or inches 0 on Jan 1). */
+async function getYearRain(lat, lon, tz) {
+  const d = localDay(tz);
+  const jan1 = `${d.year}-01-01`;
+  if (d.yesterday < jan1) return { inches: 0, station: null, miles: 0, through: null, missing: 0 };
+
+  const dLat = 0.35, dLon = 0.35 / Math.max(Math.cos((lat * Math.PI) / 180), 0.2);
+  const meta = await acis('StnMeta', {
+    bbox: `${(lon - dLon).toFixed(3)},${(lat - dLat).toFixed(3)},${(lon + dLon).toFixed(3)},${(lat + dLat).toFixed(3)}`,
+    elems: 'pcpn',
+    meta: 'name,ll,sids,uid,valid_daterange',
+  });
+  const recent = new Date(Date.parse(d.yesterday) - 4 * 86400e3).toISOString().slice(0, 10);
+  const cands = (meta.meta || [])
+    .map((s) => {
+      const vd = s.valid_daterange && s.valid_daterange[0];
+      const official = (s.sids || []).some((x) => / (1|3|5)$/.test(x) && !/^US1/.test(x)); // WBAN / FAA / ICAO ids = airport stations
+      return s.ll && vd && vd[0] <= jan1 && vd[1] >= recent
+        ? { uid: s.uid, name: s.name, official, miles: miles(lat, lon, s.ll[1], s.ll[0]) }
+        : null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => (a.official === b.official ? a.miles - b.miles : a.official ? -1 : 1));
+  // an official station within 20 miles beats a closer volunteer gauge
+  const ordered = [...cands.filter((c) => c.official && c.miles <= 20), ...cands.filter((c) => !(c.official && c.miles <= 20))];
+
+  for (const c of ordered.slice(0, 5)) {
+    try {
+      const r = await acis('StnData', { uid: c.uid, sdate: jan1, edate: d.yesterday, elems: [{ name: 'pcpn', interval: 'dly' }] });
+      let inches = 0, missing = 0;
+      for (const [, v] of r.data) {
+        if (v === 'M') missing++;
+        else if (v !== 'T' && Number.isFinite(parseFloat(v))) inches += parseFloat(v);
+      }
+      if (missing <= 4) return { inches, station: c.name, miles: c.miles, through: d.yesterday, missing };
+    } catch (e) { /* try the next station */ }
+  }
+  return null;
+}
+
 /* "PT6H" / "P1DT6H" -> hours */
 function durationHours(iso) {
   const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?)?/.exec(iso || '');
@@ -356,7 +432,7 @@ function parseQpf(data) {
 async function fetchModel(loc) {
   const pts = (await getJson(`${API}/points/${loc.lat.toFixed(4)},${loc.lon.toFixed(4)}`)).properties;
   const rel = pts.relativeLocation && pts.relativeLocation.properties;
-  const [fc, hr, al, ob, afd, gr, rn] = await Promise.allSettled([
+  const [fc, hr, al, ob, afd, gr, rn, yr] = await Promise.allSettled([
     getJson(pts.forecast),
     getJson(pts.forecastHourly),
     getJson(`${API}/alerts/active?point=${loc.lat.toFixed(4)},${loc.lon.toFixed(4)}`),
@@ -367,6 +443,7 @@ async function fetchModel(loc) {
     getAfd(pts.gridId),
     getJson(pts.forecastGridData).then(parseQpf),
     getObservedRain(loc.lat, loc.lon),
+    getYearRain(loc.lat, loc.lon, pts.timeZone),
   ]);
   if (fc.status === 'rejected' && hr.status === 'rejected') throw fc.reason;
   return {
@@ -383,6 +460,7 @@ async function fetchModel(loc) {
     afd: afd.status === 'fulfilled' ? afd.value : null,
     qpf: gr.status === 'fulfilled' ? gr.value : null,
     rain: rn.status === 'fulfilled' ? rn.value : null,
+    year: yr.status === 'fulfilled' ? yr.value : null,
   };
 }
 
@@ -509,7 +587,7 @@ function renderHourly(m) {
   // Rain row under the graph: one running total (inches) across the whole window.
   //  - up to Now: NOAA's radar rainfall estimate, counted from the start of its 24 hour window
   //  - from Now on: that total plus NWS's gridded rain forecast
-  const fmtRain = (v) => (v <= 0 ? '0″' : v < 0.01 ? '<0.01″' : v < 10 ? `${v.toFixed(2)}″` : `${v.toFixed(1)}″`);
+  const fmtRain = (v) => (v <= 0 ? '0″' : v < 0.01 ? '<0.01″' : v < 100 ? `${v.toFixed(2)}″` : `${v.toFixed(1)}″`);
   const obsRain = m.rain && m.rain.knots && m.rain.knots.length > 1 ? m.rain : null;
   const total24 = obsRain ? obsRain.knots[obsRain.knots.length - 1][1] : 0;
   // Rain in the k hours before the estimate ended, interpolated between the 1/3/6/12/24 hour windows.
@@ -521,28 +599,53 @@ function renderHourly(m) {
     }
     return K[K.length - 1][1];
   };
+  // With a year-to-date gauge total, the row is anchored to it: the gauge total through yesterday is the
+  // value at local midnight, and the radar estimate shapes the hours around it (today's rain adds, last night's is taken off).
+  const yr = m.year && m.year.station ? m.year : null;
+  const ytdBase = yr ? yr.inches : m.year ? 0 : null; // 0 on Jan 1
+  const cumulative = (t) => { // radar rain since the start of its window, up to time t (null = before the window)
+    if (!obsRain) return null;
+    const h = (obsRain.end - t) / 3600e3;
+    if (h <= 0) return total24;
+    return h <= 24 ? total24 - rainIn(h) : null;
+  };
+  const midnight = ytdBase != null ? localDay(m.tz).midnightMs : 0;
+  const cMid = ytdBase != null && obsRain ? cumulative(midnight) ?? 0 : 0;
+  const anchored = ytdBase != null;
   let forecastSum = 0;
   let rain = '';
   for (let s = 0; s < n; s++) {
     let value = null, forecast = false;
+    const slotEnd = base + (s + 1) * 3600e3;
     if (s >= nowSlot) {
       forecastSum += (m.qpf && m.qpf[base + s * 3600e3]) || 0;
-      if (m.qpf || obsRain) { value = total24 + forecastSum; forecast = true; }
+      if (anchored) { value = ytdBase + (obsRain ? total24 - cMid : 0) + forecastSum; forecast = true; }
+      else if (m.qpf || obsRain) { value = total24 + forecastSum; forecast = true; }
+    } else if (anchored) {
+      const c = cumulative(slotEnd);
+      value = obsRain ? (c == null ? null : ytdBase + c - cMid) : ytdBase;
     } else if (obsRain) {
-      const hoursBeforeEnd = (obsRain.end - (base + (s + 1) * 3600e3)) / 3600e3;
-      if (hoursBeforeEnd <= 0) value = total24; // newer than the latest estimate, nothing to add yet
-      else if (hoursBeforeEnd <= 24) value = total24 - rainIn(hoursBeforeEnd); // earlier than the window: blank
+      const c = cumulative(slotEnd);
+      value = c; // earlier than the window: blank
     }
     const text = value == null ? '' : fmtRain(Math.max(0, value));
     const cls = value == null ? '' : `${forecast ? ' fc' : ' obs'}${value <= 0.0005 ? ' zero' : ''}`;
     rain += `<div class="rc${cls}">${text}</div>`;
   }
-  const rainRow = m.qpf || obsRain
-    ? `<div class="rainhead">Rain · inches, running total</div><div class="rainrow">${rain}</div>`
+  const rainRow = m.qpf || obsRain || anchored
+    ? `<div class="rainhead">Rain · inches, ${anchored ? 'this year, running total' : 'running total'}</div><div class="rainrow">${rain}</div>`
     : '';
-  const rainNote = obsRain
-    ? ` Bottom row = rain in inches, a running total: NOAA's radar estimate of rain so far (${fmtRain(total24)} in the 24 hours to ${clock(new Date(obsRain.end).toISOString(), m.tz)}), then NWS's rain forecast added from Now. Radar estimates can miss light rain and snow.`
-    : ' Bottom row = rain in inches: running total of NWS\'s rain forecast from Now (measured rain isn\'t available here).';
+  let rainNote;
+  if (anchored) {
+    const src = yr
+      ? `${fmtRain(yr.inches)} fell this year through ${new Date(yr.through + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })} at the ${yr.station.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())} weather station (${yr.miles < 1 ? 'under 1' : Math.round(yr.miles)} mi away, NOAA gauge record${yr.missing ? `, ${yr.missing} day${yr.missing > 1 ? 's' : ''} missing` : ''})`
+      : 'It is Jan 1 so the year total starts at 0';
+    rainNote = ` Bottom row = rain this year in inches, a running total: ${src}, plus today's rain from NOAA's radar estimate${obsRain ? '' : ' (not available here)'}, then NWS's rain forecast added from Now. Radar can miss light rain and snow, and the gauge may differ a little from your exact spot.`;
+  } else if (obsRain) {
+    rainNote = ` Bottom row = rain in inches, a running total: NOAA's radar estimate of rain so far (${fmtRain(total24)} in the 24 hours to ${clock(new Date(obsRain.end).toISOString(), m.tz)}), then NWS's rain forecast added from Now. Radar estimates can miss light rain and snow.`;
+  } else {
+    rainNote = ' Bottom row = rain in inches: running total of NWS\'s rain forecast from Now (measured rain isn\'t available here).';
+  }
 
   const pastCount = past.length;
   $('#hourly').innerHTML = `<div class="hourly-inner" style="width:${n * COL}px">
