@@ -486,7 +486,8 @@ let map, radarLayer, marker;
 function showRadar(lat, lon) {
   $('#radarCard').hidden = false;
   if (!map) {
-    map = L.map('map', { zoomControl: true }).setView([lat, lon], 7);
+    map = L.map('map', { zoomControl: true }).setView([lat, lon], 6);
+    updateRadarTime();
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 12, attribution: '&copy; OpenStreetMap' }).addTo(map);
     radarLayer = L.tileLayer.wms(RADAR_WMS, {
       layers: 'conus_bref_qcd', format: 'image/png', transparent: true, opacity: 0.75, version: '1.1.1',
@@ -503,7 +504,26 @@ function showRadar(lat, lon) {
 
 function reloadRadar() {
   if (radarLayer) radarLayer.setParams({ _t: Date.now() });
+  updateRadarTime();
 }
+
+/* The WMS capabilities name the newest radar frame as the time dimension's default. */
+async function updateRadarTime() {
+  const el = $('#radarTime');
+  try {
+    const r = await fetch(`${RADAR_WMS}?service=WMS&version=1.1.1&request=GetCapabilities&_t=${Date.now()}`);
+    const xml = await r.text();
+    const frame = (xml.match(/<Extent[^>]*name="time"[^>]*default="([^"]+)"/) || xml.match(/<Extent[^>]*default="([^"]+)"[^>]*name="time"/) || [])[1];
+    if (!frame) { el.textContent = ''; return; }
+    const tz = model && model.tz;
+    el.textContent = `Radar frame: ${clock(frame, tz)} (${ago(frame)})`;
+  } catch {
+    el.textContent = '';
+  }
+}
+
+function radarWide() { if (map) map.setView([38.5, -96], 4); }
+function radarLocal() { if (map && model) map.setView([model.lat, model.lon], 6); }
 
 function render(m, { stale = false } = {}) {
   model = m;
@@ -688,6 +708,8 @@ function refresh() {
 }
 $('#refresh').addEventListener('click', refresh);
 $('#radarRefresh').addEventListener('click', reloadRadar);
+$('#radarWide').addEventListener('click', radarWide);
+$('#radarLocal').addEventListener('click', radarLocal);
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && lastUpdated && Date.now() - lastUpdated > REFRESH_MS) refresh();
