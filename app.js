@@ -100,23 +100,24 @@ function ago(iso) {
 
 /* ---------- data fetching and normalising ---------- */
 
+/* Latest reading from each of the five nearest stations; use the nearest one unless a farther one
+   is clearly fresher. (A station can go quiet for hours while its neighbours keep reporting.) */
 async function getObservation(stationsUrl) {
   const list = await getJson(`${stationsUrl}?limit=5`);
-  for (const f of list.features.slice(0, 5)) {
+  const readings = await Promise.all(list.features.slice(0, 5).map(async (f) => {
     const id = f.properties.stationIdentifier;
     try {
       const o = (await getJson(`${API}/stations/${id}/observations/latest`, 1)).properties;
       const t = tempF(o.temperature);
-      const fresh = o.timestamp && Date.now() - new Date(o.timestamp).getTime() < 3 * 3600 * 1000;
-      if (t == null || !fresh) continue;
-      const wc = tempF(o.windChill);
-      const hi = tempF(o.heatIndex);
+      const ms = o.timestamp ? new Date(o.timestamp).getTime() : 0;
+      if (t == null || !ms || Date.now() - ms > 3 * 3600e3) return null;
       return {
+        ms,
         station: id,
         stationName: f.properties.name,
         time: o.timestamp,
         tempF: t,
-        feelsF: hi ?? wc,
+        feelsF: tempF(o.heatIndex) ?? tempF(o.windChill),
         desc: o.textDescription || '',
         windMph: speedMph(o.windSpeed),
         gustMph: speedMph(o.windGust),
@@ -126,9 +127,14 @@ async function getObservation(stationsUrl) {
         visMi: visMiles(o.visibility),
         pressInHg: pressureInHg(o.barometricPressure) ?? pressureInHg(o.seaLevelPressure),
       };
-    } catch { /* try next station */ }
-  }
-  return null;
+    } catch { return null; }
+  }));
+  const valid = readings.filter(Boolean); // still ordered nearest first
+  if (!valid.length) return null;
+  const newest = Math.max(...valid.map((r) => r.ms));
+  const best = valid.find((r) => newest - r.ms <= 45 * 60e3);
+  const { ms, ...obs } = best;
+  return obs;
 }
 
 /* Sun elevation in degrees (good to about a degree), used to pick sun or moon icons for past hours. */
@@ -280,7 +286,7 @@ function renderCurrent(m) {
 
   const temp = o ? o.tempF : h0.tempF;
   const desc = o ? (o.desc || (h0 && h0.short) || '') : h0.short;
-  const isDay = h0 ? h0.isDay : true;
+  const isDay = sunElevation(Date.now(), m.lat, m.lon) > -0.83;
   const feels = o && o.feelsF != null ? o.feelsF : null;
 
   // The forecast high can lag a warmer observation, so never show a high below the current temperature.
@@ -350,7 +356,12 @@ function renderHourly(m) {
     return ms < t0 && ms >= t0 - 24 * 3600e3;
   });
 
-  const items = [...past.map((h) => ({ ...h, past: true })), ...H.slice(0, 24).map((h) => ({ ...h, past: false }))];
+  // NWS flags the hour around sunset/sunrise as day or night loosely, so work it out from the sun instead.
+  const dayAt = (iso) => sunElevation(new Date(iso).getTime() + 1800e3, m.lat, m.lon) > -0.83;
+  const items = [
+    ...past.map((h) => ({ ...h, past: true })),
+    ...H.slice(0, 24).map((h) => ({ ...h, past: false, isDay: dayAt(h.t) })),
+  ];
   let lastDay = '';
   $('#strip').innerHTML = items.map((h, i) => {
     const day = weekdayShort(h.t, m.tz);
