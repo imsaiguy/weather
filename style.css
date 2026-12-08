@@ -113,8 +113,13 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; }
 .noalerts { font-size: 13px; opacity: .85; margin-top: 8px; }
 
 /* Hourly */
-.strip { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 6px; scroll-snap-type: x proximity; }
+.strip { position: relative; display: flex; gap: 4px; overflow-x: auto; padding-bottom: 6px; scroll-snap-type: x proximity; }
 .hr { flex: 0 0 auto; width: 58px; text-align: center; scroll-snap-align: start; padding: 6px 0; }
+.hr .d { font-size: 11px; color: var(--muted); min-height: 14px; text-transform: uppercase; letter-spacing: .04em; }
+.hr.past { opacity: .8; }
+.hr.past .p { color: var(--muted); }
+.hr.now { border-radius: 10px; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.hr.now .t { color: var(--accent); font-weight: 600; }
 .hr .t { font-size: 13px; color: var(--muted); }
 .hr .i { font-size: 24px; margin: 2px 0; }
 .hr .v { font-weight: 600; }
@@ -122,6 +127,9 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; }
 #chart { margin-top: 6px; overflow-x: auto; }
 #chart svg { width: 100%; min-width: 620px; height: auto; display: block; }
 .chart-line { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.chart-line.past { stroke-dasharray: 4 4; opacity: .8; }
+.chart-now { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+.chart-text.now { fill: var(--accent); font-weight: 600; }
 .chart-bar { fill: var(--rain); }
 .chart-grid { stroke: var(--line); stroke-width: 1; }
 .chart-text { fill: var(--muted); font-size: 11px; text-anchor: middle; }
