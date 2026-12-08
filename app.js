@@ -21,7 +21,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
    app.js (or the reverse), the two disagree about which elements exist and the page can half-draw.
    When they disagree, drop the cached copies once and reload with a fresh URL. */
 
-const APP_VERSION = '2026-12-08a';
+const APP_VERSION = '2026-12-08b';
 
 const needsHeal = (() => {
   const meta = document.querySelector('meta[name="app-version"]');
@@ -412,18 +412,16 @@ function renderHourly(m) {
     const label = s === nowSlot ? 'Now' : esc(hourLabel(iso, m.tz));
     const e = bySlot.get(s);
     if (!e) {
-      cols += `<div class="hr gap"><div class="d">${dayLabel}</div><div class="t">${label}</div><div class="i">·</div><div class="v">–</div><div class="p"></div></div>`;
+      cols += `<div class="hr gap"><div class="d">${dayLabel}</div><div class="t">${label}</div><div class="i">·</div><div class="v">–</div></div>`;
       continue;
     }
-    const sub = e.past
-      ? (e.precipIn != null && e.precipIn >= 0.01 ? `${e.precipIn.toFixed(2)}″` : '')
-      : (e.pop >= 10 ? `${e.pop}%` : '');
+    // Chance of precipitation rides on the icon as a small badge (forecast hours only).
+    const pop = !e.past && e.pop >= 10 ? `<span class="pop">${e.pop}%</span>` : '';
     cols += `<div class="hr${e.past ? ' past' : ''}${s === nowSlot ? ' now' : ''}">
       <div class="d">${dayLabel}</div>
       <div class="t">${label}</div>
-      <div class="i">${iconFor(e.short, e.isDay)}</div>
+      <div class="i">${iconFor(e.short, e.isDay)}${pop}</div>
       <div class="v">${Math.round(e.tempF)}°</div>
-      <div class="p">${sub}</div>
     </div>`;
   }
 

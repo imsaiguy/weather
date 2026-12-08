@@ -119,11 +119,11 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; }
 .hr { flex: 0 0 56px; width: 56px; text-align: center; padding: 6px 0 4px; }
 .hr .d { font-size: 11px; color: var(--muted); min-height: 14px; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
 .hr .t { font-size: 13px; color: var(--muted); }
-.hr .i { font-size: 24px; margin: 2px 0; }
+.hr .i { position: relative; font-size: 24px; line-height: 30px; height: 30px; margin: 2px 0 10px; }
 .hr .v { font-weight: 600; }
-.hr .p { font-size: 12px; color: var(--accent); min-height: 16px; }
+.hr .pop { position: absolute; left: 50%; bottom: -8px; transform: translateX(-50%); padding: 0 5px; border-radius: 8px; background: #1a73e8; color: #fff; font-size: 10px; font-weight: 700; line-height: 15px; letter-spacing: 0; white-space: nowrap; box-shadow: 0 0 0 1.5px var(--card); }
+@media (prefers-color-scheme: dark) { .hr .pop { background: #6cb0ff; color: #08121f; } }
 .hr.past { opacity: .85; }
-.hr.past .p { color: var(--muted); }
 .hr.gap { opacity: .4; }
 .hr.now .t { color: var(--accent); font-weight: 600; }
 .nowband { position: absolute; top: 0; bottom: 0; border-radius: 10px; background: color-mix(in srgb, var(--accent) 14%, transparent); }
