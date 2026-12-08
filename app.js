@@ -21,7 +21,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
    app.js (or the reverse), the two disagree about which elements exist and the page can half-draw.
    When they disagree, drop the cached copies once and reload with a fresh URL. */
 
-const APP_VERSION = '2026-12-08i';
+const APP_VERSION = '2026-12-08j';
 
 const needsHeal = (() => {
   const meta = document.querySelector('meta[name="app-version"]');
