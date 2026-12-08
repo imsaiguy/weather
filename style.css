@@ -112,28 +112,29 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; }
 .hero .src { margin-top: 12px; font-size: 12px; opacity: .75; }
 .noalerts { font-size: 13px; opacity: .85; margin-top: 8px; }
 
-/* Hourly */
-.strip { position: relative; display: flex; gap: 4px; overflow-x: auto; padding-bottom: 6px; scroll-snap-type: x proximity; }
-.hr { flex: 0 0 auto; width: 58px; text-align: center; scroll-snap-align: start; padding: 6px 0; }
-.hr .d { font-size: 11px; color: var(--muted); min-height: 14px; text-transform: uppercase; letter-spacing: .04em; }
-.hr.past { opacity: .8; }
-.hr.past .p { color: var(--muted); }
-.hr.now { border-radius: 10px; background: color-mix(in srgb, var(--accent) 14%, transparent); }
-.hr.now .t { color: var(--accent); font-weight: 600; }
+/* Hourly: one scroller holds the hour columns and the graph, so they line up and scroll together */
+.hourly { overflow-x: auto; padding-bottom: 6px; }
+.hourly-inner { position: relative; }
+.hours { position: relative; z-index: 1; display: flex; }
+.hr { flex: 0 0 56px; width: 56px; text-align: center; padding: 6px 0 4px; }
+.hr .d { font-size: 11px; color: var(--muted); min-height: 14px; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
 .hr .t { font-size: 13px; color: var(--muted); }
 .hr .i { font-size: 24px; margin: 2px 0; }
 .hr .v { font-weight: 600; }
 .hr .p { font-size: 12px; color: var(--accent); min-height: 16px; }
-#chart { margin-top: 6px; overflow-x: auto; }
-#chart svg { width: 100%; min-width: 620px; height: auto; display: block; }
+.hr.past { opacity: .85; }
+.hr.past .p { color: var(--muted); }
+.hr.gap { opacity: .4; }
+.hr.now .t { color: var(--accent); font-weight: 600; }
+.nowband { position: absolute; top: 0; bottom: 0; border-radius: 10px; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.hourly svg { position: relative; z-index: 1; display: block; }
+.chart-hour { stroke: var(--line); stroke-width: 1; }
+.chart-hour.midnight { stroke: var(--muted); stroke-dasharray: 3 3; opacity: .7; }
 .chart-line { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
 .chart-line.past { stroke-dasharray: 4 4; opacity: .8; }
-.chart-now { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
-.chart-text.now { fill: var(--accent); font-weight: 600; }
+.chart-dot { fill: var(--card); stroke: var(--accent); stroke-width: 2; }
+.chart-dot.past { opacity: .8; }
 .chart-bar { fill: var(--rain); }
-.chart-grid { stroke: var(--line); stroke-width: 1; }
-.chart-text { fill: var(--muted); font-size: 11px; text-anchor: middle; }
-.chart-temp { fill: var(--fg); font-size: 12px; font-weight: 600; text-anchor: middle; }
 
 /* Daily */
 .day { border-top: 1px solid var(--line); }

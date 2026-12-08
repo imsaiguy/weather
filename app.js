@@ -344,6 +344,8 @@ ${esc(a.description || '')}${a.instruction ? `<strong>What to do</strong>${esc(a
     </details>`).join('');
 }
 
+const COL = 56; // px per hour. The hour columns and the graph share this width so they line up exactly.
+
 function renderHourly(m) {
   const card = $('#hourlyCard');
   if (!m.hourly || !m.hourly.length) { card.hidden = true; return; }
@@ -358,90 +360,90 @@ function renderHourly(m) {
 
   // NWS flags the hour around sunset/sunrise as day or night loosely, so work it out from the sun instead.
   const dayAt = (iso) => sunElevation(new Date(iso).getTime() + 1800e3, m.lat, m.lon) > -0.83;
-  const items = [
+  const entries = [
     ...past.map((h) => ({ ...h, past: true })),
-    ...H.slice(0, 24).map((h) => ({ ...h, past: false, isDay: dayAt(h.t) })),
+    ...H.map((h) => ({ ...h, past: false, isDay: dayAt(h.t) })),
   ];
+
+  // One column per clock hour. An hour with no observation gets an empty column so the timeline stays true.
+  const base = new Date(entries[0].t).getTime();
+  const slotOf = (iso) => Math.round((new Date(iso).getTime() - base) / 3600e3);
+  const n = slotOf(entries[entries.length - 1].t) + 1;
+  const bySlot = new Map(entries.map((e) => [slotOf(e.t), e]));
+  const nowSlot = slotOf(H[0].t);
+
   let lastDay = '';
-  $('#strip').innerHTML = items.map((h, i) => {
-    const day = weekdayShort(h.t, m.tz);
-    const showDay = day !== lastDay;
+  let cols = '';
+  for (let s = 0; s < n; s++) {
+    const iso = new Date(base + s * 3600e3).toISOString();
+    const day = weekdayShort(iso, m.tz);
+    const dayLabel = day !== lastDay ? esc(day) : '';
     lastDay = day;
-    const isNow = i === past.length;
-    const sub = h.past
-      ? (h.precipIn != null && h.precipIn >= 0.01 ? `${h.precipIn.toFixed(2)}″` : '')
-      : (h.pop >= 10 ? `${h.pop}%` : '');
-    return `
-    <div class="hr${h.past ? ' past' : ''}${isNow ? ' now' : ''}">
-      <div class="d">${showDay ? esc(day) : ''}</div>
-      <div class="t">${isNow ? 'Now' : esc(hourLabel(h.t, m.tz))}</div>
-      <div class="i">${iconFor(h.short, h.isDay)}</div>
-      <div class="v">${Math.round(h.tempF)}°</div>
+    const label = s === nowSlot ? 'Now' : esc(hourLabel(iso, m.tz));
+    const e = bySlot.get(s);
+    if (!e) {
+      cols += `<div class="hr gap"><div class="d">${dayLabel}</div><div class="t">${label}</div><div class="i">·</div><div class="v">–</div><div class="p"></div></div>`;
+      continue;
+    }
+    const sub = e.past
+      ? (e.precipIn != null && e.precipIn >= 0.01 ? `${e.precipIn.toFixed(2)}″` : '')
+      : (e.pop >= 10 ? `${e.pop}%` : '');
+    cols += `<div class="hr${e.past ? ' past' : ''}${s === nowSlot ? ' now' : ''}">
+      <div class="d">${dayLabel}</div>
+      <div class="t">${label}</div>
+      <div class="i">${iconFor(e.short, e.isDay)}</div>
+      <div class="v">${Math.round(e.tempF)}°</div>
       <div class="p">${sub}</div>
     </div>`;
-  }).join('');
+  }
 
-  const chart = chartSvg(past, H, m.tz);
-  $('#chart').innerHTML = chart.html;
-  const station = m.obs && past.length ? `observed at ${m.obs.station}` : '';
-  $('#chartNote').textContent = past.length
-    ? `Dashed line = past ${past.length} hours (${station}). Solid line = forecast. Bars = chance of precipitation. Scroll left to look back.`
-    : 'Next 48 hours · line = temperature, bars = chance of precipitation';
+  const pastCount = past.length;
+  $('#hourly').innerHTML = `<div class="hourly-inner" style="width:${n * COL}px">
+    <div class="nowband" style="left:${nowSlot * COL}px;width:${COL}px"></div>
+    <div class="hours">${cols}</div>
+    ${graphSvg(entries, pastCount, slotOf, n, base, m.tz)}
+  </div>`;
+
+  $('#chartNote').textContent = pastCount
+    ? `Dashed line = past ${pastCount} hours (observed at ${m.obs.station}). Solid line = forecast. Bars = chance of precipitation. Scroll left to look back.`
+    : 'Line = temperature, bars = chance of precipitation. Scroll right for later hours.';
   card.hidden = false;
 
-  // Open scrolled so "Now" is the first thing you see; the past is one swipe to the left.
-  const strip = $('#strip');
-  const nowEl = strip.querySelector('.now');
-  strip.scrollLeft = nowEl ? Math.max(nowEl.offsetLeft - 4, 0) : 0;
-  $('#chart').scrollLeft = Math.max(chart.nowX - 30, 0);
+  // Open scrolled so "Now" is the first column; the past is one swipe to the left.
+  $('#hourly').scrollLeft = Math.max(nowSlot * COL - 4, 0);
 }
 
-function chartSvg(past, H, tz) {
-  const P = [
-    ...past.map((h) => ({ t: h.t, tempF: h.tempF, pop: 0 })),
-    ...H.map((h) => ({ t: h.t, tempF: h.tempF, pop: h.pop })),
-  ];
-  if (P.length < 2) return { html: '', nowX: 0 };
-  const nowIdx = past.length;
-  const step = 14, Ht = 176, L = 14, R = 14, T = 24, B = 22, barH = 30;
-  // Place points by clock time so a missing observation leaves a gap instead of squeezing the timeline.
-  const base = new Date(P[0].t).getTime();
-  const slot = P.map((p) => Math.round((new Date(p.t).getTime() - base) / 3600e3));
-  const W = L + R + slot[P.length - 1] * step;
-  const temps = P.map((p) => p.tempF);
+/* The graph sits directly under the hour columns, one hour per COL pixels, with a vertical line
+   through the middle of each hour so a temperature above can be traced down to the curve. */
+function graphSvg(entries, pastCount, slotOf, n, base, tz) {
+  const W = n * COL, Ht = 150, T = 16, barH = 26;
+  const temps = entries.map((e) => e.tempF);
   let lo = Math.min(...temps), hi = Math.max(...temps);
   if (hi - lo < 8) { const mid = (hi + lo) / 2; lo = mid - 4; hi = mid + 4; }
-  const plotBottom = Ht - B - barH - 8;
-  const x = (i) => L + slot[i] * step;
+  const plotBottom = Ht - barH - 12;
+  const x = (s) => s * COL + COL / 2;
   const y = (t) => T + ((hi - t) * (plotBottom - T)) / (hi - lo);
+  const slot = entries.map((e) => slotOf(e.t));
 
-  const bars = P.map((p, i) => {
-    const bh = (p.pop / 100) * barH;
-    return bh > 0.5 ? `<rect class="chart-bar" x="${(x(i) - step / 2 + 1).toFixed(1)}" y="${(Ht - B - bh).toFixed(1)}" width="${(step - 2).toFixed(1)}" height="${bh.toFixed(1)}" rx="1.5"/>` : '';
+  let grid = '';
+  for (let s = 0; s < n; s++) {
+    const midnight = hour24(new Date(base + s * 3600e3).toISOString(), tz) === 0;
+    grid += `<line class="chart-hour${midnight ? ' midnight' : ''}" x1="${x(s)}" x2="${x(s)}" y1="0" y2="${Ht}"/>`;
+  }
+
+  const bars = entries.map((e, i) => {
+    const bh = ((e.past ? 0 : e.pop) / 100) * barH;
+    return bh > 0.5 ? `<rect class="chart-bar" x="${x(slot[i]) - (COL - 14) / 2}" y="${(Ht - 2 - bh).toFixed(1)}" width="${COL - 14}" height="${bh.toFixed(1)}" rx="2"/>` : '';
   }).join('');
 
-  const pathFor = (from, to) => P.slice(from, to + 1).map((p, i) => `${i ? 'L' : 'M'}${x(from + i).toFixed(1)},${y(p.tempF).toFixed(1)}`).join(' ');
-  const pastLine = nowIdx > 0 ? `<path class="chart-line past" d="${pathFor(0, nowIdx)}"/>` : '';
-  const futureLine = `<path class="chart-line" d="${pathFor(nowIdx, P.length - 1)}"/>`;
-  const nowMark = nowIdx > 0 ? `<line class="chart-now" x1="${x(nowIdx).toFixed(1)}" x2="${x(nowIdx).toFixed(1)}" y1="${T - 6}" y2="${Ht - B}"/>` : '';
+  const pathFor = (from, to) => entries.slice(from, to + 1).map((e, i) => `${i ? 'L' : 'M'}${x(slot[from + i]).toFixed(1)},${y(e.tempF).toFixed(1)}`).join(' ');
+  const pastLine = pastCount > 0 ? `<path class="chart-line past" d="${pathFor(0, pastCount)}"/>` : '';
+  const futureLine = `<path class="chart-line" d="${pathFor(pastCount, entries.length - 1)}"/>`;
+  const dots = entries.map((e, i) => `<circle class="chart-dot${e.past ? ' past' : ''}" cx="${x(slot[i])}" cy="${y(e.tempF).toFixed(1)}" r="3"/>`).join('');
 
-  let labels = '';
-  P.forEach((p, i) => {
-    const hr = hour24(p.t, tz);
-    const isNow = i === nowIdx;
-    if (!isNow && Math.abs(slot[i] - slot[nowIdx]) < 3) return; // keep the "Now" label clear of its neighbours
-    if (hr % 6 === 0 || i === 0 || isNow) {
-      const text = isNow ? 'Now' : (hr === 0 ? weekdayShort(p.t, tz) : hourLabel(p.t, tz));
-      labels += `<text class="chart-text${isNow ? ' now' : ''}" x="${x(i).toFixed(1)}" y="${Ht - 6}">${esc(text)}</text>`;
-      labels += `<text class="chart-temp" x="${x(i).toFixed(1)}" y="${(y(p.tempF) - 8).toFixed(1)}">${Math.round(p.tempF)}°</text>`;
-    }
-  });
-
-  const html = `<svg viewBox="0 0 ${W} ${Ht}" style="min-width:${W}px" role="img" aria-label="Temperature over the past 24 hours and the next 48 hours, with chance of precipitation">
-    <line class="chart-grid" x1="${L}" x2="${W - R}" y1="${Ht - B}" y2="${Ht - B}"/>
-    ${bars}${nowMark}${pastLine}${futureLine}${labels}
+  return `<svg width="${W}" height="${Ht}" viewBox="0 0 ${W} ${Ht}" role="img" aria-label="Temperature graph, one point per hour, lined up under the hourly columns above">
+    ${grid}${bars}${pastLine}${futureLine}${dots}
   </svg>`;
-  return { html, nowX: x(nowIdx) };
 }
 
 function renderDaily(m) {
