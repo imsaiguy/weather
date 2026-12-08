@@ -26,3 +26,10 @@ Then in Safari: open the URL, Share, **Add to Home Screen**.
 - `index.html`, `style.css`, `app.js`: the app
 - `sw.js`, `manifest.webmanifest`, `icons/`: installable/offline support
 - `vendor/`: Leaflet 1.9.4 (radar map)
+
+## Releasing a change
+
+The version string `2026-12-08a` appears in three places: `APP_VERSION` in `app.js`, the
+`app-version` meta tag, and the `?v=` on the script and stylesheet in `index.html`.
+Change all of them together on every release. If a phone ever loads an old page next to a
+new script, `app.js` notices the mismatch, clears its cached copies once and reloads.

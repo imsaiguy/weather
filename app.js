@@ -16,6 +16,36 @@ const store = {
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+/* ---------- version check ----------
+   index.html carries the same version number. If a phone has cached an old index.html next to a new
+   app.js (or the reverse), the two disagree about which elements exist and the page can half-draw.
+   When they disagree, drop the cached copies once and reload with a fresh URL. */
+
+const APP_VERSION = '2026-12-08a';
+
+const needsHeal = (() => {
+  const meta = document.querySelector('meta[name="app-version"]');
+  if (meta && meta.content === APP_VERSION) return false;
+  try {
+    if (sessionStorage.getItem('wx.healed') === APP_VERSION) return false; // already tried; don't loop
+    sessionStorage.setItem('wx.healed', APP_VERSION);
+  } catch { return false; }
+  return true;
+})();
+
+if (needsHeal) {
+  (async () => {
+    try { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch { /* ignore */ }
+    try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* ignore */ }
+    const u = new URL(location.href);
+    u.searchParams.set('_v', Date.now());
+    location.replace(u.toString());
+  })();
+}
+
+/* Attach a listener only if the element exists in the page that was actually loaded. */
+function on(sel, ev, fn) { const el = document.querySelector(sel); if (el) el.addEventListener(ev, fn); }
+
 /* ---------- state ---------- */
 
 let locations = store.get('wx.locations', []);
@@ -538,18 +568,24 @@ async function updateRadarTime() {
 function radarWide() { if (map) map.setView([38.5, -96], 4); }
 function radarLocal() { if (map && model) map.setView([model.lat, model.lon], 6); }
 
+let renderFailed = [];
+
+/* Each section draws on its own, so one that fails can't blank the sections after it. */
 function render(m, { stale = false } = {}) {
   model = m;
-  $('#empty').hidden = true;
-  $('#error').hidden = true;
-  renderAlerts(m);
-  renderCurrent(m);
-  renderHourly(m);
-  renderDaily(m);
-  renderAfd(m);
-  showRadar(m.lat, m.lon);
-  $('#wxlink').innerHTML = ` <a href="https://forecast.weather.gov/MapClick.php?lat=${m.lat.toFixed(4)}&lon=${m.lon.toFixed(4)}" target="_blank" rel="noopener">Open this point on weather.gov</a>.`;
-  document.title = `${Math.round((m.obs ? m.obs.tempF : m.hourly && m.hourly[0] ? m.hourly[0].tempF : 0))}° ${m.place}`;
+  renderFailed = [];
+  const step = (name, fn) => { try { fn(); } catch (e) { console.error(`render ${name}:`, e); renderFailed.push(name); } };
+  step('empty', () => { $('#empty').hidden = true; $('#error').hidden = true; });
+  step('alerts', () => renderAlerts(m));
+  step('current', () => renderCurrent(m));
+  step('hourly', () => renderHourly(m));
+  step('daily', () => renderDaily(m));
+  step('discussion', () => renderAfd(m));
+  step('radar', () => showRadar(m.lat, m.lon));
+  step('footer', () => {
+    $('#wxlink').innerHTML = ` <a href="https://forecast.weather.gov/MapClick.php?lat=${m.lat.toFixed(4)}&lon=${m.lon.toFixed(4)}" target="_blank" rel="noopener">Open this point on weather.gov</a>.`;
+    document.title = `${Math.round((m.obs ? m.obs.tempF : m.hourly && m.hourly[0] ? m.hourly[0].tempF : 0))}° ${m.place}`;
+  });
   if (stale) setStatus(`Showing saved data from ${clock(new Date(m.fetchedAt).toISOString(), m.tz)}…`);
 }
 
@@ -616,7 +652,7 @@ async function loadLocation(loc) {
     store.set(`wx.cache.${loc.id}`, m);
     lastUpdated = Date.now();
     render(m);
-    setStatus(`Updated ${clock(new Date().toISOString(), m.tz)}`);
+    setStatus(`Updated ${clock(new Date().toISOString(), m.tz)}${renderFailed.length ? ` · couldn't draw: ${renderFailed.join(', ')} (try reloading)` : ''}`);
   } catch (e) {
     if (seq !== loadSeq) return;
     if (e.status === 404) {
@@ -679,7 +715,7 @@ function pick(item) {
 
 /* ---------- wiring ---------- */
 
-$('#search').addEventListener('submit', async (e) => {
+on('#search', 'submit', async (e) => {
   e.preventDefault();
   const q = $('#q').value.trim();
   if (!q) return;
@@ -688,12 +724,12 @@ $('#search').addEventListener('submit', async (e) => {
   catch (err) { setStatus(`Search failed: ${err.message}`); }
 });
 
-$('#results').addEventListener('click', (e) => {
+on('#results', 'click', (e) => {
   const b = e.target.closest('[data-pick]');
   if (b) pick($('#results')._items[Number(b.dataset.pick)]);
 });
 
-$('#chips').addEventListener('click', (e) => {
+on('#chips', 'click', (e) => {
   const del = e.target.closest('[data-del]');
   if (del) {
     locations = locations.filter((l) => l.id !== del.dataset.del);
@@ -709,7 +745,7 @@ $('#chips').addEventListener('click', (e) => {
   if (b) loadLocation(locations.find((l) => l.id === b.dataset.id));
 });
 
-$('#gps').addEventListener('click', () => {
+on('#gps', 'click', () => {
   let loc = locations.find((l) => l.gps);
   if (!loc) loc = addLocation({ id: 'gps', gps: true, name: 'My location', lat: null, lon: null });
   loadLocation(loc);
@@ -719,10 +755,10 @@ function refresh() {
   const loc = locations.find((l) => l.id === currentId);
   if (loc) loadLocation(loc);
 }
-$('#refresh').addEventListener('click', refresh);
-$('#radarRefresh').addEventListener('click', reloadRadar);
-$('#radarWide').addEventListener('click', radarWide);
-$('#radarLocal').addEventListener('click', radarLocal);
+on('#refresh', 'click', refresh);
+on('#radarRefresh', 'click', reloadRadar);
+on('#radarWide', 'click', radarWide);
+on('#radarLocal', 'click', radarLocal);
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && lastUpdated && Date.now() - lastUpdated > REFRESH_MS) refresh();
@@ -732,6 +768,7 @@ setInterval(() => { if (document.visibilityState === 'visible' && Date.now() - l
 /* ---------- start ---------- */
 
 (function init() {
+  if (needsHeal) return; // the page is about to reload with fresh files
   const qs = new URLSearchParams(location.search);
   if (qs.has('lat') && qs.has('lon')) {
     const lat = Number(qs.get('lat')), lon = Number(qs.get('lon'));
