@@ -21,7 +21,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
    app.js (or the reverse), the two disagree about which elements exist and the page can half-draw.
    When they disagree, drop the cached copies once and reload with a fresh URL. */
 
-const APP_VERSION = '2026-12-08g';
+const APP_VERSION = '2026-12-08h';
 
 const needsHeal = (() => {
   const meta = document.querySelector('meta[name="app-version"]');
@@ -767,8 +767,69 @@ function showRadar(lat, lon) {
 }
 
 function reloadRadar() {
+  stopRadarLoop();
   if (radarLayer) radarLayer.setParams({ _t: Date.now() });
   updateRadarTime();
+}
+
+/* Radar loop: the WMS lists every frame it holds (about 2 hours, one every ~2 minutes) as its time dimension.
+   Take roughly one frame per 10 minutes, load them all as hidden layers, then flip through them. */
+let loopLayers = [], loopTimer = null, loopToken = 0;
+
+async function radarFrameTimes() {
+  const r = await fetch(`${RADAR_WMS}?service=WMS&version=1.1.1&request=GetCapabilities&_t=${Date.now()}`);
+  const xml = await r.text();
+  const m = /<Extent[^>]*name="time"[^>]*>([^<]+)</.exec(xml);
+  const all = m ? m[1].split(',').map((s) => s.trim()).filter(Boolean) : [];
+  const picked = all.filter((_, i) => (all.length - 1 - i) % 5 === 0).slice(-12);
+  return picked.length >= 3 ? picked : all.slice(-12);
+}
+
+function setRadarPlayLabel(text) { $('#radarPlay').textContent = text; }
+
+function stopRadarLoop() {
+  loopToken++; // cancels a loop that is still loading
+  clearTimeout(loopTimer); loopTimer = null;
+  for (const l of loopLayers) map && map.removeLayer(l);
+  loopLayers = [];
+  if (radarLayer) radarLayer.setOpacity(0.75);
+  setRadarPlayLabel('▶ Play loop');
+  if (map) updateRadarTime();
+}
+
+async function toggleRadarLoop() {
+  if (!map || !radarLayer) return;
+  if (loopTimer || loopLayers.length) { stopRadarLoop(); return; }
+  const token = ++loopToken;
+  setRadarPlayLabel('Loading…');
+  let times;
+  try { times = await radarFrameTimes(); } catch { times = []; }
+  if (token !== loopToken) return;
+  if (times.length < 3) { setRadarPlayLabel('▶ Play loop'); $('#radarTime').textContent = "Couldn't get the radar frames. Try again in a moment."; return; }
+
+  loopLayers = times.map((t) => L.tileLayer.wms(RADAR_WMS, {
+    layers: 'conus_bref_qcd', format: 'image/png', transparent: true, opacity: 0, version: '1.1.1', time: t, attribution: 'Radar: NOAA/NWS',
+  }).addTo(map));
+  radarLayer.setOpacity(0);
+
+  // wait for the frames to load (but not forever), so the loop doesn't play with holes
+  await Promise.race([
+    Promise.all(loopLayers.map((l) => new Promise((res) => { if (!l._loading) res(); else l.once('load', res); }))),
+    new Promise((res) => setTimeout(res, 9000)),
+  ]);
+  if (token !== loopToken) return;
+
+  let i = 0;
+  const tz = model && model.tz;
+  const show = () => {
+    loopLayers.forEach((l, k) => l.setOpacity(k === i ? 0.75 : 0));
+    $('#radarTime').textContent = `Loop: ${clock(times[i], tz)} (${ago(times[i])}) · frame ${i + 1} of ${times.length}`;
+    const last = i === times.length - 1;
+    i = (i + 1) % times.length;
+    loopTimer = setTimeout(show, last ? 1800 : 550);
+  };
+  setRadarPlayLabel('⏸ Stop loop');
+  show();
 }
 
 /* The WMS capabilities name the newest radar frame as the time dimension's default. */
@@ -1114,6 +1175,7 @@ function refresh() {
 on('#refresh', 'click', refresh);
 on('#radarRefresh', 'click', reloadRadar);
 on('#radarWide', 'click', radarWide);
+on('#radarPlay', 'click', toggleRadarLoop);
 on('#radarLocal', 'click', radarLocal);
 on('#satView', 'click', satClick);
 on('#satProduct', 'click', satClick);
