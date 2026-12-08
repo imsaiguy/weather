@@ -21,7 +21,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
    app.js (or the reverse), the two disagree about which elements exist and the page can half-draw.
    When they disagree, drop the cached copies once and reload with a fresh URL. */
 
-const APP_VERSION = '2026-12-08e';
+const APP_VERSION = '2026-12-08g';
 
 const needsHeal = (() => {
   const meta = document.querySelector('meta[name="app-version"]');
@@ -789,6 +789,136 @@ async function updateRadarTime() {
 function radarWide() { if (map) map.setView([38.5, -96], 4); }
 function radarLocal() { if (map && model) map.setView([model.lat, model.lon], 6); }
 
+/* ---------- satellite imagery: NOAA GOES (NESDIS STAR) ---------- */
+
+const SAT = 'https://cdn.star.nesdis.noaa.gov';
+// GOES-East (19) and GOES-West (18) regional sectors; lat/lon is each sector's centre. size = still-image size on the server.
+const SAT_SECTORS = [
+  { id: 'pnw', sat: 'GOES18', name: 'Pacific Northwest', lat: 45.5, lon: -121, size: '1200x1200', gif: '600x600' },
+  { id: 'psw', sat: 'GOES18', name: 'Pacific Southwest', lat: 36, lon: -119, size: '1200x1200', gif: '600x600' },
+  { id: 'nr', sat: 'GOES19', name: 'Northern Rockies', lat: 45, lon: -108, size: '1200x1200', gif: '600x600' },
+  { id: 'sr', sat: 'GOES19', name: 'Southern Rockies', lat: 36, lon: -106, size: '1200x1200', gif: '600x600' },
+  { id: 'sp', sat: 'GOES19', name: 'Southern Plains', lat: 33, lon: -98, size: '1200x1200', gif: '600x600' },
+  { id: 'umv', sat: 'GOES19', name: 'Upper Mississippi Valley', lat: 44, lon: -93, size: '1200x1200', gif: '600x600' },
+  { id: 'cgl', sat: 'GOES19', name: 'Great Lakes', lat: 43, lon: -84, size: '1200x1200', gif: '600x600' },
+  { id: 'se', sat: 'GOES19', name: 'Southeast', lat: 32, lon: -83, size: '1200x1200', gif: '600x600' },
+  { id: 'ne', sat: 'GOES19', name: 'Northeast', lat: 42.5, lon: -73.5, size: '1200x1200', gif: '600x600' },
+  { id: 'ak', sat: 'GOES18', name: 'Alaska', lat: 63, lon: -150, size: '1000x1000', gif: '1000x1000' },
+  { id: 'hi', sat: 'GOES18', name: 'Hawaii', lat: 21, lon: -157, size: '1200x1200', gif: '600x600' },
+  { id: 'car', sat: 'GOES19', name: 'Caribbean', lat: 18, lon: -66, size: '1000x1000', gif: '1000x1000' },
+];
+const SAT_PRODUCTS = [
+  { id: 'GEOCOLOR', label: 'Natural color', note: 'Natural color by day; at night, clouds show as grey over city lights.' },
+  { id: '13', label: 'Infrared', note: 'Infrared shows cloud-top temperature, so it works day and night: brighter and whiter means higher, colder, stronger clouds.' },
+  { id: '09', label: 'Water vapor', note: 'Water vapor shows moisture in the middle of the atmosphere, useful for spotting storm systems and jet-stream dry air even where there are no clouds.' },
+];
+let satView = null; // 'local' | 'us' | 'hemi'
+let satProduct = 'GEOCOLOR';
+let satLoop = false;
+let satPlace = '';
+const satLoopOk = new Map();
+let satNotice = ''; // shown under the image when a loop can't be played
+
+function nearestSatSector(lat, lon) {
+  let best = null;
+  for (const s of SAT_SECTORS) {
+    const d = miles(lat, lon, s.lat, s.lon);
+    if (!best || d < best.d) best = { s, d };
+  }
+  return best && best.d <= 800 ? best.s : null; // farther than that and the point is outside every regional view
+}
+
+/* Which image to show for the current place, view and image type. */
+function satSource() {
+  const m = model;
+  const west = m.lon < -105;
+  const prod = satProduct;
+  const t = Math.floor(Date.now() / 300000);
+  const sector = nearestSatSector(m.lat, m.lon);
+  if (satView === 'local' && sector) {
+    return {
+      label: sector.name,
+      still: `${SAT}/${sector.sat}/ABI/SECTOR/${sector.id}/${prod}/${sector.size}.jpg?t=${t}`,
+      loop: `${SAT}/${sector.sat}/ABI/SECTOR/${sector.id}/${prod}/${sector.sat}-${sector.id.toUpperCase()}-${prod}-${sector.gif}.mp4`,
+    };
+  }
+  if (satView === 'us') {
+    const sat = west ? 'GOES18' : 'GOES19';
+    return {
+      label: `Continental US (${west ? 'GOES-West' : 'GOES-East'})`,
+      still: `${SAT}/${sat}/ABI/CONUS/${prod}/1250x750.jpg?t=${t}`,
+      loop: `${SAT}/${sat}/ABI/CONUS/${prod}/${sat}-CONUS-${prod}-625x375.mp4`,
+    };
+  }
+  const sat = west ? 'GOES18' : 'GOES19';
+  return { label: `Full disk (${west ? 'GOES-West' : 'GOES-East'})`, still: `${SAT}/${sat}/ABI/FD/${prod}/678x678.jpg?t=${t}`, loop: null };
+}
+
+function renderSat({ reload = false } = {}) {
+  if (!model) return;
+  const sector = nearestSatSector(model.lat, model.lon);
+  if (!satView || (satView === 'local' && !sector)) satView = sector ? 'local' : 'us';
+  const views = [
+    ...(sector ? [{ id: 'local', label: `Near me` }] : []),
+    { id: 'us', label: 'Whole US' },
+    { id: 'hemi', label: 'Full disk' },
+  ];
+  $('#satView').innerHTML = views.map((v) => `<button type="button" class="satbtn${v.id === satView ? ' active' : ''}" data-view="${v.id}" aria-pressed="${v.id === satView}">${v.label}</button>`).join('');
+  $('#satProduct').innerHTML = SAT_PRODUCTS.map((p) => `<button type="button" class="satbtn${p.id === satProduct ? ' active' : ''}" data-prod="${p.id}" aria-pressed="${p.id === satProduct}">${p.label}</button>`).join('');
+
+  const src = satSource();
+  if (!src.loop) satLoop = false;
+  const loopBtn = $('#satLoop');
+  loopBtn.hidden = !src.loop || satLoopOk.get(src.loop) === false;
+  if (src.loop && !satLoopOk.has(src.loop)) { // some views have no loop video: find out once, then hide the button
+    const u = src.loop;
+    fetch(u, { method: 'HEAD' }).then((r) => r.ok).catch(() => false).then((ok) => { satLoopOk.set(u, ok); if (!ok) renderSat(); });
+  }
+  loopBtn.textContent = satLoop ? 'Stop loop' : 'Play loop';
+  $('#satMeta').textContent = src.label + (satLoop ? ' · last few hours' : ' · latest image');
+  $('#satNote').textContent = (satNotice ? `${satNotice} ` : '') + SAT_PRODUCTS.find((p) => p.id === satProduct).note;
+
+  const img = $('#satImg'), vid = $('#satVideo'), msg = $('#satMsg');
+  const fallBack = (why) => { satLoop = false; satNotice = why; renderSat(); };
+  img.hidden = satLoop;
+  vid.hidden = !satLoop;
+  if (satLoop) {
+    img.dataset.url = '';
+    if (vid.dataset.url !== src.loop) {
+      vid.dataset.url = src.loop;
+      msg.textContent = 'Loading loop…';
+      vid.onloadeddata = () => { msg.textContent = ''; };
+      vid.onerror = () => fallBack("The loop isn't available for this view right now. Showing the latest image.");
+      vid.src = src.loop;
+      vid.play().catch(() => {});
+    }
+  } else {
+    vid.pause();
+    vid.removeAttribute('src');
+    vid.dataset.url = '';
+    let url = src.still;
+    if (reload) url += `&r=${Date.now()}`;
+    if (img.dataset.url !== url) {
+      img.dataset.url = url;
+      msg.textContent = 'Loading image…';
+      img.onload = () => { msg.textContent = ''; };
+      img.onerror = () => { msg.textContent = "Couldn't load the satellite image. Try Reload image."; };
+      img.src = url;
+    }
+  }
+  $('#satCard').hidden = false;
+}
+
+function satClick(e) {
+  const b = e.target.closest('button');
+  if (!b) return;
+  satNotice = '';
+  if (b.dataset.view) { satView = b.dataset.view; satLoop = false; }
+  else if (b.dataset.prod) satProduct = b.dataset.prod;
+  else return;
+  renderSat();
+}
+
 let renderFailed = [];
 
 /* Each section draws on its own, so one that fails can't blank the sections after it. */
@@ -803,6 +933,11 @@ function render(m, { stale = false } = {}) {
   step('daily', () => renderDaily(m));
   step('discussion', () => renderAfd(m));
   step('radar', () => showRadar(m.lat, m.lon));
+  step('satellite', () => {
+    const id = `${m.lat},${m.lon}`;
+    if (id !== satPlace) { satPlace = id; satView = null; satLoop = false; } // keep the choices across refreshes of the same place
+    renderSat();
+  });
   step('footer', () => {
     $('#wxlink').innerHTML = ` <a href="https://forecast.weather.gov/MapClick.php?lat=${m.lat.toFixed(4)}&lon=${m.lon.toFixed(4)}" target="_blank" rel="noopener">Open this point on weather.gov</a>.`;
     document.title = `${Math.round((m.obs ? m.obs.tempF : m.hourly && m.hourly[0] ? m.hourly[0].tempF : 0))}° ${m.place}`;
@@ -815,7 +950,7 @@ function showError(msg) {
   const e = $('#error');
   e.hidden = false;
   e.innerHTML = `<h2>Couldn't load weather</h2><p>${esc(msg)}</p>`;
-  for (const id of ['#current', '#hourlyCard', '#dailyCard', '#radarCard', '#afdCard']) $(id).hidden = true;
+  for (const id of ['#current', '#hourlyCard', '#dailyCard', '#radarCard', '#afdCard', '#satCard']) $(id).hidden = true;
   $('#alerts').innerHTML = '';
 }
 
@@ -980,6 +1115,10 @@ on('#refresh', 'click', refresh);
 on('#radarRefresh', 'click', reloadRadar);
 on('#radarWide', 'click', radarWide);
 on('#radarLocal', 'click', radarLocal);
+on('#satView', 'click', satClick);
+on('#satProduct', 'click', satClick);
+on('#satReload', 'click', () => renderSat({ reload: true }));
+on('#satLoop', 'click', () => { satLoop = !satLoop; satNotice = ''; renderSat(); });
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && lastUpdated && Date.now() - lastUpdated > REFRESH_MS) refresh();

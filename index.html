@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Weather</title>
 <meta name="theme-color" content="#0b1d33">
-<meta name="app-version" content="2026-12-08e">
+<meta name="app-version" content="2026-12-08g">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Weather">
 <link rel="stylesheet" href="vendor/leaflet.css">
-<link rel="stylesheet" href="style.css?v=2026-12-08e">
+<link rel="stylesheet" href="style.css?v=2026-12-08g">
 </head>
 <body>
 
@@ -81,6 +81,27 @@
     </details>
   </section>
 
+  <section id="satCard" class="card" hidden>
+    <div class="card-head">
+      <h2>Satellite</h2>
+      <button id="satReload" type="button" class="link">Reload image</button>
+    </div>
+    <div class="satbar" id="satView" role="group" aria-label="Satellite view"></div>
+    <div class="satbar" id="satProduct" role="group" aria-label="Satellite image type"></div>
+    <div class="satframe">
+      <img id="satImg" alt="NOAA GOES satellite image" decoding="async">
+      <video id="satVideo" muted loop playsinline autoplay controls hidden></video>
+      <p id="satMsg" class="satmsg muted small"></p>
+    </div>
+    <div class="radar-meta">
+      <span id="satMeta" class="muted small"></span>
+      <span class="spacer"></span>
+      <button id="satLoop" type="button" class="link">Play loop</button>
+    </div>
+    <p id="satNote" class="muted small"></p>
+    <p class="muted small">NOAA GOES-East (GOES-19) and GOES-West (GOES-18) satellites, imagery from NOAA/NESDIS STAR. Images refresh about every 5–10 minutes.</p>
+  </section>
+
   <footer class="muted small">
     Forecasts, observations, alerts and discussions: <a href="https://www.weather.gov" target="_blank" rel="noopener">National Weather Service</a> (NOAA).
     Place-name lookup: Open-Meteo geocoding and Zippopotam (coordinates only, no weather).
@@ -89,6 +110,6 @@
 </main>
 
 <script src="vendor/leaflet.js"></script>
-<script src="app.js?v=2026-12-08e"></script>
+<script src="app.js?v=2026-12-08g"></script>
 </body>
 </html>
