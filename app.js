@@ -21,7 +21,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
    app.js (or the reverse), the two disagree about which elements exist and the page can half-draw.
    When they disagree, drop the cached copies once and reload with a fresh URL. */
 
-const APP_VERSION = '2026-12-08c';
+const APP_VERSION = '2026-12-08d';
 
 const needsHeal = (() => {
   const meta = document.querySelector('meta[name="app-version"]');
@@ -276,6 +276,56 @@ async function getAfd(wfo) {
   return { text: p.productText, time: p.issuanceTime, office: p.issuingOfficeName || p.issuingOffice || wfo };
 }
 
+/* ---------- rain so far: NOAA MRMS radar rainfall estimates ----------
+   NOAA publishes the latest 1-, 3-, 6-, 12-, 24-hour rain accumulations (radar-based, 1 km). Asking for the
+   pixel at a point gives "rain in the last k hours". The service says inches but the numbers are millimetres. */
+
+const QPE = 'https://mapservices.weather.noaa.gov/raster/rest/services/obs/mrms_qpe/ImageServer';
+
+function qpeRegion(lat, lon) {
+  if (lat >= 17 && lat <= 19.5 && lon >= -68.5 && lon <= -64) return 'carib';
+  if (lat >= 18 && lat <= 23 && lon >= -161 && lon <= -154) return 'hawaii';
+  if (lat >= 54.5 && (lon < -129 || lon > 172)) return 'alaska';
+  return 'conus';
+}
+
+async function qpeInches(region, hours, lat, lon) {
+  const params = new URLSearchParams({
+    geometry: JSON.stringify({ x: lon, y: lat, spatialReference: { wkid: 4326 } }),
+    geometryType: 'esriGeometryPoint',
+    returnGeometry: 'false',
+    returnCatalogItems: 'false',
+    mosaicRule: JSON.stringify({ mosaicMethod: 'esriMosaicAttribute', where: `name='${region}_QPE_${String(hours).padStart(2, '0')}H'` }),
+    f: 'json',
+  });
+  const r = await getJson(`${QPE}/identify?${params}`, 2);
+  const mm = parseFloat(r.value);
+  return Number.isFinite(mm) && mm >= 0 ? mm / 25.4 : null; // negative = no radar coverage
+}
+
+async function qpeValidEnd(region) {
+  const params = new URLSearchParams({ where: `name='${region}_QPE_01H'`, outFields: 'idp_validendtime', returnGeometry: 'false', f: 'json' });
+  const r = await getJson(`${QPE}/query?${params}`, 2);
+  const f = r.features && r.features[0];
+  return f ? f.attributes.idp_validendtime : null;
+}
+
+/* Returns { end, knots: [[hoursBack, inches], ...] }: rain in the k hours before `end`. Needs the 24 h value. */
+async function getObservedRain(lat, lon) {
+  const region = qpeRegion(lat, lon);
+  const windows = [1, 3, 6, 12, 24];
+  const [end, ...vals] = await Promise.all([qpeValidEnd(region), ...windows.map((h) => qpeInches(region, h, lat, lon))]);
+  if (!end || vals[vals.length - 1] == null) return null;
+  const knots = [[0, 0]];
+  let top = 0;
+  windows.forEach((h, i) => {
+    if (vals[i] == null) return;
+    top = Math.max(top, vals[i]); // longer windows can't hold less rain than shorter ones
+    knots.push([h, top]);
+  });
+  return { end, knots };
+}
+
 /* "PT6H" / "P1DT6H" -> hours */
 function durationHours(iso) {
   const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?)?/.exec(iso || '');
@@ -306,7 +356,7 @@ function parseQpf(data) {
 async function fetchModel(loc) {
   const pts = (await getJson(`${API}/points/${loc.lat.toFixed(4)},${loc.lon.toFixed(4)}`)).properties;
   const rel = pts.relativeLocation && pts.relativeLocation.properties;
-  const [fc, hr, al, ob, afd, gr] = await Promise.allSettled([
+  const [fc, hr, al, ob, afd, gr, rn] = await Promise.allSettled([
     getJson(pts.forecast),
     getJson(pts.forecastHourly),
     getJson(`${API}/alerts/active?point=${loc.lat.toFixed(4)},${loc.lon.toFixed(4)}`),
@@ -316,6 +366,7 @@ async function fetchModel(loc) {
     }),
     getAfd(pts.gridId),
     getJson(pts.forecastGridData).then(parseQpf),
+    getObservedRain(loc.lat, loc.lon),
   ]);
   if (fc.status === 'rejected' && hr.status === 'rejected') throw fc.reason;
   return {
@@ -331,6 +382,7 @@ async function fetchModel(loc) {
     obs: ob.status === 'fulfilled' ? ob.value : null,
     afd: afd.status === 'fulfilled' ? afd.value : null,
     qpf: gr.status === 'fulfilled' ? gr.value : null,
+    rain: rn.status === 'fulfilled' ? rn.value : null,
   };
 }
 
@@ -454,27 +506,43 @@ function renderHourly(m) {
     </div>`;
   }
 
-  // Rain row under the graph: from Now on, the running total (inches) of NWS's gridded rain forecast.
-  // Past hours show what a station measured that hour, and stay blank where it reported nothing.
+  // Rain row under the graph: one running total (inches) across the whole window.
+  //  - up to Now: NOAA's radar rainfall estimate, counted from the start of its 24 hour window
+  //  - from Now on: that total plus NWS's gridded rain forecast
   const fmtRain = (v) => (v <= 0 ? '0″' : v < 0.01 ? '<0.01″' : v < 10 ? `${v.toFixed(2)}″` : `${v.toFixed(1)}″`);
-  let running = 0;
+  const obsRain = m.rain && m.rain.knots && m.rain.knots.length > 1 ? m.rain : null;
+  const total24 = obsRain ? obsRain.knots[obsRain.knots.length - 1][1] : 0;
+  // Rain in the k hours before the estimate ended, interpolated between the 1/3/6/12/24 hour windows.
+  const rainIn = (k) => {
+    const K = obsRain.knots;
+    if (k <= 0) return 0;
+    for (let i = 1; i < K.length; i++) {
+      if (k <= K[i][0]) return K[i - 1][1] + ((K[i][1] - K[i - 1][1]) * (k - K[i - 1][0])) / (K[i][0] - K[i - 1][0]);
+    }
+    return K[K.length - 1][1];
+  };
+  let forecastSum = 0;
   let rain = '';
   for (let s = 0; s < n; s++) {
-    const e = bySlot.get(s);
-    let text = '', cls = '';
-    if (s >= nowSlot && m.qpf) {
-      running += m.qpf[base + s * 3600e3] || 0;
-      text = fmtRain(running);
-      cls = running <= 0 ? ' zero' : '';
-    } else if (s < nowSlot && e && e.precipIn != null) {
-      text = fmtRain(e.precipIn);
-      cls = ` meas${e.precipIn <= 0 ? ' zero' : ''}`;
+    let value = null, forecast = false;
+    if (s >= nowSlot) {
+      forecastSum += (m.qpf && m.qpf[base + s * 3600e3]) || 0;
+      if (m.qpf || obsRain) { value = total24 + forecastSum; forecast = true; }
+    } else if (obsRain) {
+      const hoursBeforeEnd = (obsRain.end - (base + (s + 1) * 3600e3)) / 3600e3;
+      if (hoursBeforeEnd <= 0) value = total24; // newer than the latest estimate, nothing to add yet
+      else if (hoursBeforeEnd <= 24) value = total24 - rainIn(hoursBeforeEnd); // earlier than the window: blank
     }
+    const text = value == null ? '' : fmtRain(Math.max(0, value));
+    const cls = value == null ? '' : `${forecast ? ' fc' : ' obs'}${value <= 0.0005 ? ' zero' : ''}`;
     rain += `<div class="rc${cls}">${text}</div>`;
   }
-  const rainRow = m.qpf || past.some((h) => h.precipIn != null)
+  const rainRow = m.qpf || obsRain
     ? `<div class="rainhead">Rain · inches, running total</div><div class="rainrow">${rain}</div>`
     : '';
+  const rainNote = obsRain
+    ? ` Bottom row = rain in inches, a running total: NOAA's radar estimate of rain so far (${fmtRain(total24)} in the 24 hours to ${clock(new Date(obsRain.end).toISOString(), m.tz)}), then NWS's rain forecast added from Now. Radar estimates can miss light rain and snow.`
+    : ' Bottom row = rain in inches: running total of NWS\'s rain forecast from Now (measured rain isn\'t available here).';
 
   const pastCount = past.length;
   $('#hourly').innerHTML = `<div class="hourly-inner" style="width:${n * COL}px">
@@ -485,8 +553,8 @@ function renderHourly(m) {
   </div>`;
 
   $('#chartNote').textContent = pastCount
-    ? `Dashed line = past ${pastCount} hours (observed at ${m.obs.station}). Solid line = forecast. Bars = chance of precipitation. Bottom row = rain in inches: running total from Now (NWS forecast); past hours show rain a station measured, blank if it reported none. Scroll left to look back.`
-    : 'Line = temperature, bars = chance of precipitation. Bottom row = rain in inches: running total from Now (NWS forecast). Scroll right for later hours.';
+    ? `Dashed line = past ${pastCount} hours (observed at ${m.obs.station}). Solid line = forecast. Bars = chance of precipitation.${rainNote} Scroll left to look back.`
+    : `Line = temperature, bars = chance of precipitation.${rainNote} Scroll right for later hours.`;
   card.hidden = false;
 
   // Open scrolled so "Now" is the first column; the past is one swipe to the left.
