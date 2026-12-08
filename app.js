@@ -21,7 +21,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
    app.js (or the reverse), the two disagree about which elements exist and the page can half-draw.
    When they disagree, drop the cached copies once and reload with a fresh URL. */
 
-const APP_VERSION = '2026-12-08h';
+const APP_VERSION = '2026-12-08i';
 
 const needsHeal = (() => {
   const meta = document.querySelector('meta[name="app-version"]');
@@ -550,7 +550,7 @@ function renderHourly(m) {
   // NWS flags the hour around sunset/sunrise as day or night loosely, so work it out from the sun instead.
   const dayAt = (iso) => sunElevation(new Date(iso).getTime() + 1800e3, m.lat, m.lon) > -0.83;
   const entries = [
-    ...past.map((h) => ({ ...h, past: true })),
+    ...past.map((h) => ({ ...h, past: true, isDay: dayAt(h.t) })),
     ...H.map((h) => ({ ...h, past: false, isDay: dayAt(h.t) })),
   ];
 
@@ -560,6 +560,22 @@ function renderHourly(m) {
   const n = slotOf(entries[entries.length - 1].t) + 1;
   const bySlot = new Map(entries.map((e) => [slotOf(e.t), e]));
   const nowSlot = slotOf(H[0].t);
+
+  // Sunrise / sunset: the column whose hour mark is nearest the moment the sun crosses the horizon gets a marker.
+  const HORIZON = -0.83;
+  const sunEvent = (ms) => {
+    const a = ms - 1800e3, b = ms + 1800e3;
+    const ea = sunElevation(a, m.lat, m.lon) - HORIZON, eb = sunElevation(b, m.lat, m.lon) - HORIZON;
+    if (ea === 0 || ea * eb > 0) return null;
+    let lo = a, hi = b;
+    for (let k = 0; k < 14; k++) { // bisect down to a few seconds
+      const mid = (lo + hi) / 2;
+      if ((sunElevation(mid, m.lat, m.lon) - HORIZON) * ea > 0) lo = mid; else hi = mid;
+    }
+    return { rise: eb > ea, ms: Math.round((lo + hi) / 2) };
+  };
+  const nowMs = Date.now();
+  let nextRise = null, nextSet = null;
 
   let lastDay = '';
   let cols = '';
@@ -576,13 +592,34 @@ function renderHourly(m) {
     }
     // Chance of precipitation rides on the icon as a small badge (forecast hours only).
     const pop = !e.past && e.pop >= 10 ? `<span class="pop">${e.pop}%</span>` : '';
+    const ev = sunEvent(base + s * 3600e3);
+    let sun = '';
+    if (ev) {
+      const when = clock(new Date(ev.ms).toISOString(), m.tz);
+      sun = `<span class="sunmark" title="${ev.rise ? 'Sunrise' : 'Sunset'} ${when}" aria-label="${ev.rise ? 'Sunrise' : 'Sunset'} ${when}">${ev.rise ? '🌅' : '🌇'}</span>`;
+      if (ev.ms >= nowMs - 1800e3) { if (ev.rise) nextRise = nextRise || ev; else nextSet = nextSet || ev; }
+    }
     cols += `<div class="hr${e.past ? ' past' : ''}${s === nowSlot ? ' now' : ''}">
       <div class="d">${dayLabel}</div>
       <div class="t">${label}</div>
-      <div class="i">${iconFor(e.short, e.isDay)}${pop}</div>
+      <div class="i">${iconFor(e.short, e.isDay)}${sun}${pop}</div>
       <div class="v">${Math.round(e.tempF)}°</div>
     </div>`;
   }
+
+  // Wind row: an arrow pointing the way the wind blows, and the speed in mph (forecast: NWS hourly; past: the station).
+  let windCells = '', anyWind = false;
+  for (let s = 0; s < n; s++) {
+    const e = bySlot.get(s);
+    let mph = e ? e.windMph : null;
+    let from = e ? (e.windDeg != null ? e.windDeg : DIRS.indexOf(e.windDir) >= 0 ? DIRS.indexOf(e.windDir) * 22.5 : null) : null;
+    if (mph == null) { windCells += '<div class="wc"></div>'; continue; }
+    anyWind = true;
+    mph = Math.round(mph);
+    const arrow = from == null || mph === 0 ? '' : `<svg class="wa" viewBox="0 0 10 10" style="transform:rotate(${Math.round(from + 180)}deg)" aria-hidden="true"><path d="M5 .5 8.6 9 5 7.1 1.4 9z"/></svg>`;
+    windCells += `<div class="wc${mph >= 25 ? ' strong' : mph <= 0 ? ' zero' : ''}" title="${from == null ? '' : `From the ${compass(from)}`}">${arrow}${mph === 0 ? 'calm' : mph}</div>`;
+  }
+  const windRow = anyWind ? `<div class="rainhead">Wind · mph, arrow points downwind</div><div class="windrow">${windCells}</div>` : '';
 
   // Rain row under the graph: one running total (inches) across the whole window.
   //  - up to Now: NOAA's radar rainfall estimate, counted from the start of its 24 hour window
@@ -652,12 +689,17 @@ function renderHourly(m) {
     <div class="nowband" style="left:${nowSlot * COL}px;width:${COL}px"></div>
     <div class="hours">${cols}</div>
     ${graphSvg(entries, pastCount, slotOf, n, base, m.tz)}
+    ${windRow}
     ${rainRow}
   </div>`;
 
+  const sunNote = nextRise || nextSet
+    ? ` 🌅 = sunrise, 🌇 = sunset (${[nextRise && `next sunrise ${clock(new Date(nextRise.ms).toISOString(), m.tz)}`, nextSet && `next sunset ${clock(new Date(nextSet.ms).toISOString(), m.tz)}`].filter(Boolean).join(', ')}).`
+    : '';
+  const windNote = anyWind ? ' Wind row = speed in mph with an arrow pointing the way the wind is blowing; orange = 25 mph or more.' : '';
   $('#chartNote').textContent = pastCount
-    ? `Dashed line = past ${pastCount} hours (observed at ${m.obs.station}). Solid line = forecast. Bars = chance of precipitation.${rainNote} Scroll left to look back.`
-    : `Line = temperature, bars = chance of precipitation.${rainNote} Scroll right for later hours.`;
+    ? `Dashed line = past ${pastCount} hours (observed at ${m.obs.station}). Solid line = forecast. Bars = chance of precipitation.${sunNote}${windNote}${rainNote} Scroll left to look back.`
+    : `Line = temperature, bars = chance of precipitation.${sunNote}${windNote}${rainNote} Scroll right for later hours.`;
   card.hidden = false;
 
   // Open scrolled so "Now" is the first column; the past is one swipe to the left.
