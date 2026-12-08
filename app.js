@@ -21,7 +21,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
    app.js (or the reverse), the two disagree about which elements exist and the page can half-draw.
    When they disagree, drop the cached copies once and reload with a fresh URL. */
 
-const APP_VERSION = '2026-12-08j';
+const APP_VERSION = '2026-12-08k';
 
 const needsHeal = (() => {
   const meta = document.querySelector('meta[name="app-version"]');
@@ -574,8 +574,6 @@ function renderHourly(m) {
     }
     return { rise: eb > ea, ms: Math.round((lo + hi) / 2) };
   };
-  const nowMs = Date.now();
-  let nextRise = null, nextSet = null;
 
   let lastDay = '';
   let cols = '';
@@ -597,7 +595,6 @@ function renderHourly(m) {
     if (ev) {
       const when = clock(new Date(ev.ms).toISOString(), m.tz);
       sun = `<span class="sunmark" title="${ev.rise ? 'Sunrise' : 'Sunset'} ${when}" aria-label="${ev.rise ? 'Sunrise' : 'Sunset'} ${when}">${ev.rise ? '🌅' : '🌇'}</span>`;
-      if (ev.ms >= nowMs - 1800e3) { if (ev.rise) nextRise = nextRise || ev; else nextSet = nextSet || ev; }
     }
     cols += `<div class="hr${e.past ? ' past' : ''}${s === nowSlot ? ' now' : ''}">
       <div class="d">${dayLabel}</div>
@@ -672,18 +669,6 @@ function renderHourly(m) {
   const rainRow = m.qpf || obsRain || anchored
     ? `<div class="rainhead">Rain · inches, ${anchored ? 'this year, running total' : 'running total'}</div><div class="rainrow">${rain}</div>`
     : '';
-  let rainNote;
-  if (anchored) {
-    const src = yr
-      ? `${fmtRain(yr.inches)} fell this year through ${new Date(yr.through + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })} at the ${yr.station.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())} weather station (${yr.miles < 1 ? 'under 1' : Math.round(yr.miles)} mi away, NOAA gauge record${yr.missing ? `, ${yr.missing} day${yr.missing > 1 ? 's' : ''} missing` : ''})`
-      : 'It is Jan 1 so the year total starts at 0';
-    rainNote = ` Bottom row = rain this year in inches, a running total: ${src}, plus today's rain from NOAA's radar estimate${obsRain ? '' : ' (not available here)'}, then NWS's rain forecast added from Now. Radar can miss light rain and snow, and the gauge may differ a little from your exact spot.`;
-  } else if (obsRain) {
-    rainNote = ` Bottom row = rain in inches, a running total: NOAA's radar estimate of rain so far (${fmtRain(total24)} in the 24 hours to ${clock(new Date(obsRain.end).toISOString(), m.tz)}), then NWS's rain forecast added from Now. Radar estimates can miss light rain and snow.`;
-  } else {
-    rainNote = ' Bottom row = rain in inches: running total of NWS\'s rain forecast from Now (measured rain isn\'t available here).';
-  }
-
   const pastCount = past.length;
   $('#hourly').innerHTML = `<div class="hourly-inner" style="width:${n * COL}px">
     <div class="nowband" style="left:${nowSlot * COL}px;width:${COL}px"></div>
@@ -693,13 +678,6 @@ function renderHourly(m) {
     ${rainRow}
   </div>`;
 
-  const sunNote = nextRise || nextSet
-    ? ` 🌅 = sunrise, 🌇 = sunset (${[nextRise && `next sunrise ${clock(new Date(nextRise.ms).toISOString(), m.tz)}`, nextSet && `next sunset ${clock(new Date(nextSet.ms).toISOString(), m.tz)}`].filter(Boolean).join(', ')}).`
-    : '';
-  const windNote = anyWind ? ' Wind row = speed in mph with an arrow pointing the way the wind is blowing; orange = 25 mph or more.' : '';
-  $('#chartNote').textContent = pastCount
-    ? `Dashed line = past ${pastCount} hours (observed at ${m.obs.station}). Solid line = forecast. Bars = chance of precipitation.${sunNote}${windNote}${rainNote} Scroll left to look back.`
-    : `Line = temperature, bars = chance of precipitation.${sunNote}${windNote}${rainNote} Scroll right for later hours.`;
   card.hidden = false;
 
   // Open scrolled so "Now" is the first column; the past is one swipe to the left.
