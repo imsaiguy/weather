@@ -21,7 +21,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
    app.js (or the reverse), the two disagree about which elements exist and the page can half-draw.
    When they disagree, drop the cached copies once and reload with a fresh URL. */
 
-const APP_VERSION = '2026-12-08b';
+const APP_VERSION = '2026-12-08c';
 
 const needsHeal = (() => {
   const meta = document.querySelector('meta[name="app-version"]');
@@ -276,10 +276,37 @@ async function getAfd(wfo) {
   return { text: p.productText, time: p.issuanceTime, office: p.issuingOfficeName || p.issuingOffice || wfo };
 }
 
+/* "PT6H" / "P1DT6H" -> hours */
+function durationHours(iso) {
+  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?)?/.exec(iso || '');
+  const h = m ? Number(m[1] || 0) * 24 + Number(m[2] || 0) : 0;
+  return h > 0 ? h : 1;
+}
+
+/* NWS gridded forecast of liquid precipitation comes in multi-hour periods (usually 6 h), in mm.
+   Spread each period evenly over its hours and return inches keyed by the hour's start time (ms). */
+function parseQpf(data) {
+  const q = data.properties && data.properties.quantitativePrecipitation;
+  if (!q || !q.values) return null;
+  const perMm = /mm/.test(q.uom || '') ? 1 / 25.4 : 1;
+  const byHour = {};
+  for (const v of q.values) {
+    if (v.value == null) continue;
+    const [start, dur] = v.validTime.split('/');
+    const hours = durationHours(dur);
+    const t0 = Date.parse(start);
+    for (let h = 0; h < hours; h++) {
+      const key = t0 + h * 3600e3;
+      byHour[key] = (byHour[key] || 0) + (v.value * perMm) / hours;
+    }
+  }
+  return byHour;
+}
+
 async function fetchModel(loc) {
   const pts = (await getJson(`${API}/points/${loc.lat.toFixed(4)},${loc.lon.toFixed(4)}`)).properties;
   const rel = pts.relativeLocation && pts.relativeLocation.properties;
-  const [fc, hr, al, ob, afd] = await Promise.allSettled([
+  const [fc, hr, al, ob, afd, gr] = await Promise.allSettled([
     getJson(pts.forecast),
     getJson(pts.forecastHourly),
     getJson(`${API}/alerts/active?point=${loc.lat.toFixed(4)},${loc.lon.toFixed(4)}`),
@@ -288,6 +315,7 @@ async function fetchModel(loc) {
       return o;
     }),
     getAfd(pts.gridId),
+    getJson(pts.forecastGridData).then(parseQpf),
   ]);
   if (fc.status === 'rejected' && hr.status === 'rejected') throw fc.reason;
   return {
@@ -302,6 +330,7 @@ async function fetchModel(loc) {
     alerts: al.status === 'fulfilled' ? normaliseAlerts(al.value) : null,
     obs: ob.status === 'fulfilled' ? ob.value : null,
     afd: afd.status === 'fulfilled' ? afd.value : null,
+    qpf: gr.status === 'fulfilled' ? gr.value : null,
   };
 }
 
@@ -425,16 +454,39 @@ function renderHourly(m) {
     </div>`;
   }
 
+  // Rain row under the graph: from Now on, the running total (inches) of NWS's gridded rain forecast.
+  // Past hours show what a station measured that hour, and stay blank where it reported nothing.
+  const fmtRain = (v) => (v <= 0 ? '0″' : v < 0.01 ? '<0.01″' : v < 10 ? `${v.toFixed(2)}″` : `${v.toFixed(1)}″`);
+  let running = 0;
+  let rain = '';
+  for (let s = 0; s < n; s++) {
+    const e = bySlot.get(s);
+    let text = '', cls = '';
+    if (s >= nowSlot && m.qpf) {
+      running += m.qpf[base + s * 3600e3] || 0;
+      text = fmtRain(running);
+      cls = running <= 0 ? ' zero' : '';
+    } else if (s < nowSlot && e && e.precipIn != null) {
+      text = fmtRain(e.precipIn);
+      cls = ` meas${e.precipIn <= 0 ? ' zero' : ''}`;
+    }
+    rain += `<div class="rc${cls}">${text}</div>`;
+  }
+  const rainRow = m.qpf || past.some((h) => h.precipIn != null)
+    ? `<div class="rainhead">Rain · inches, running total</div><div class="rainrow">${rain}</div>`
+    : '';
+
   const pastCount = past.length;
   $('#hourly').innerHTML = `<div class="hourly-inner" style="width:${n * COL}px">
     <div class="nowband" style="left:${nowSlot * COL}px;width:${COL}px"></div>
     <div class="hours">${cols}</div>
     ${graphSvg(entries, pastCount, slotOf, n, base, m.tz)}
+    ${rainRow}
   </div>`;
 
   $('#chartNote').textContent = pastCount
-    ? `Dashed line = past ${pastCount} hours (observed at ${m.obs.station}). Solid line = forecast. Bars = chance of precipitation. Scroll left to look back.`
-    : 'Line = temperature, bars = chance of precipitation. Scroll right for later hours.';
+    ? `Dashed line = past ${pastCount} hours (observed at ${m.obs.station}). Solid line = forecast. Bars = chance of precipitation. Bottom row = rain in inches: running total from Now (NWS forecast); past hours show rain a station measured, blank if it reported none. Scroll left to look back.`
+    : 'Line = temperature, bars = chance of precipitation. Bottom row = rain in inches: running total from Now (NWS forecast). Scroll right for later hours.';
   card.hidden = false;
 
   // Open scrolled so "Now" is the first column; the past is one swipe to the left.

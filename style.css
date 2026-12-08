@@ -135,6 +135,11 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; }
 .chart-dot { fill: var(--card); stroke: var(--accent); stroke-width: 2; }
 .chart-dot.past { opacity: .8; }
 .chart-bar { fill: var(--rain); }
+.rainhead { position: sticky; left: 6px; z-index: 2; width: max-content; margin-top: 8px; font-size: 10px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.rainrow { position: relative; z-index: 1; display: flex; border-top: 1px solid var(--line); margin-top: 3px; }
+.rc { flex: 0 0 56px; width: 56px; padding: 5px 0 7px; text-align: center; font-size: 11px; font-weight: 600; color: var(--accent); white-space: nowrap; min-height: 28px; }
+.rc.zero { color: var(--muted); font-weight: 400; opacity: .7; }
+.rc.meas { color: var(--muted); font-style: italic; }
 
 /* Daily */
 .day { border-top: 1px solid var(--line); }
