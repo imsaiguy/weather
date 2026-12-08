@@ -181,6 +181,21 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; }
 .satmsg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; margin: 0; padding: 12px; text-align: center; color: #c9d3ee; pointer-events: none; }
 .satmsg:empty { display: none; }
 
+/* Earthquakes */
+.subhead { margin: 14px 0 6px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.quakes { list-style: none; margin: 0 0 8px; padding: 0; }
+.quakes li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.quakes li:first-child { border-top: 0; }
+.quakes a { color: inherit; text-decoration: none; display: flex; align-items: center; gap: 10px; width: 100%; }
+.qm { flex: 0 0 auto; min-width: 42px; padding: 3px 0; border-radius: 8px; text-align: center; font-weight: 700; font-size: 14px; background: var(--line); color: var(--fg); }
+.qm.m3 { background: #f5e37a; color: #3b3200; }
+.qm.m5 { background: #f39a2b; color: #2b1600; }
+.qm.m6 { background: #d9322b; color: #fff; }
+.qi { min-width: 0; }
+.qp { font-size: 15px; overflow-wrap: anywhere; }
+.qt { font-size: 12.5px; color: var(--muted); }
+.quakes .none { color: var(--muted); font-size: 14px; padding: 6px 0; display: block; }
+
 /* Discussion */
 #afd { white-space: pre-wrap; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-x: auto; color: var(--fg); }
 details > summary { cursor: pointer; color: var(--accent); }

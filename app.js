@@ -21,7 +21,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
    app.js (or the reverse), the two disagree about which elements exist and the page can half-draw.
    When they disagree, drop the cached copies once and reload with a fresh URL. */
 
-const APP_VERSION = '2026-12-08k';
+const APP_VERSION = '2026-12-08l';
 
 const needsHeal = (() => {
   const meta = document.querySelector('meta[name="app-version"]');
@@ -1000,6 +1000,67 @@ function satClick(e) {
   renderSat();
 }
 
+/* ---------- earthquakes: USGS ---------- */
+
+const QUAKE_API = 'https://earthquake.usgs.gov/fdsnws/event/1/query';
+const QUAKE_MILES = 100;
+let quakeToken = 0;
+
+/* USGS describes a place as "8 km WSW of Kenwood, CA"; show miles instead. */
+const quakePlace = (p) => (p || 'Unknown location').replace(/^(\d+(?:\.\d+)?) km /, (_, km) => `${Math.max(1, Math.round(km * 0.621371))} mi `);
+
+async function quakeQuery(params) {
+  const q = new URLSearchParams({ format: 'geojson', orderby: 'time', ...params });
+  const j = await getJson(`${QUAKE_API}?${q}`, 2);
+  return (j.features || []).map((f) => ({
+    mag: f.properties.mag,
+    place: f.properties.place,
+    ms: f.properties.time,
+    url: f.properties.url,
+    lat: f.geometry.coordinates[1],
+    lon: f.geometry.coordinates[0],
+    depthKm: f.geometry.coordinates[2],
+  }));
+}
+
+function quakeList(items, { showDistance, tz, lat, lon }) {
+  if (!items.length) return '';
+  return items.map((e) => {
+    const mag = e.mag == null ? '–' : e.mag.toFixed(1);
+    const cls = e.mag >= 6 ? ' m6' : e.mag >= 5 ? ' m5' : e.mag >= 3 ? ' m3' : '';
+    const iso = new Date(e.ms).toISOString();
+    const away = showDistance ? ` · ${Math.round(miles(lat, lon, e.lat, e.lon))} mi from you` : '';
+    return `<li><a href="${esc(e.url)}" target="_blank" rel="noopener"><span class="qm${cls}">${mag}</span><span class="qi"><span class="qp">${esc(quakePlace(e.place))}</span><br><span class="qt">${esc(ago(iso))} · ${esc(dayTime(iso, tz))}${away}</span></span></a></li>`;
+  }).join('');
+}
+
+async function renderQuakes(m) {
+  const card = $('#quakeCard');
+  card.hidden = false;
+  const token = ++quakeToken;
+  const near = $('#quakeNear'), world = $('#quakeWorld');
+  near.innerHTML = world.innerHTML = '<li><span class="none">Loading…</span></li>';
+  $('#quakeNearHead').textContent = `Within ${QUAKE_MILES} miles of ${m.place}, last 7 days`;
+  const iso = (ms) => new Date(ms).toISOString().slice(0, 19);
+  const opts = { tz: m.tz, lat: m.lat, lon: m.lon };
+  const [n, w] = await Promise.allSettled([
+    quakeQuery({ latitude: m.lat.toFixed(3), longitude: m.lon.toFixed(3), maxradiuskm: Math.round(QUAKE_MILES * 1.609344), starttime: iso(Date.now() - 7 * 86400e3), limit: 200 }),
+    quakeQuery({ minmagnitude: 4.5, starttime: iso(Date.now() - 24 * 3600e3), orderby: 'magnitude', limit: 8 }),
+  ]);
+  if (token !== quakeToken) return; // a newer render replaced this one
+  const none = (t) => `<li><span class="none">${t}</span></li>`;
+  if (n.status === 'fulfilled') {
+    const items = n.value;
+    const shown = items.slice(0, 8);
+    near.innerHTML = items.length
+      ? quakeList(shown, { ...opts, showDistance: true }) + (items.length > shown.length ? none(`+ ${items.length - shown.length} more small quakes in the last 7 days. Biggest of all: M${Math.max(...items.map((e) => e.mag || 0)).toFixed(1)}.`) : '')
+      : none('No earthquakes within 100 miles in the last 7 days.');
+  } else near.innerHTML = none("Couldn't load nearby earthquakes.");
+  if (w.status === 'fulfilled') {
+    world.innerHTML = w.value.length ? quakeList(w.value, { ...opts, showDistance: false }) : none('No magnitude 4.5+ earthquakes in the last 24 hours.');
+  } else world.innerHTML = none("Couldn't load worldwide earthquakes.");
+}
+
 let renderFailed = [];
 
 /* Each section draws on its own, so one that fails can't blank the sections after it. */
@@ -1019,6 +1080,7 @@ function render(m, { stale = false } = {}) {
     if (id !== satPlace) { satPlace = id; satView = null; satLoop = false; } // keep the choices across refreshes of the same place
     renderSat();
   });
+  step('quakes', () => { renderQuakes(m).catch((e) => console.error('quakes:', e)); });
   step('footer', () => {
     $('#wxlink').innerHTML = ` <a href="https://forecast.weather.gov/MapClick.php?lat=${m.lat.toFixed(4)}&lon=${m.lon.toFixed(4)}" target="_blank" rel="noopener">Open this point on weather.gov</a>.`;
     document.title = `${Math.round((m.obs ? m.obs.tempF : m.hourly && m.hourly[0] ? m.hourly[0].tempF : 0))}° ${m.place}`;
@@ -1031,7 +1093,7 @@ function showError(msg) {
   const e = $('#error');
   e.hidden = false;
   e.innerHTML = `<h2>Couldn't load weather</h2><p>${esc(msg)}</p>`;
-  for (const id of ['#current', '#hourlyCard', '#dailyCard', '#radarCard', '#afdCard', '#satCard']) $(id).hidden = true;
+  for (const id of ['#current', '#hourlyCard', '#dailyCard', '#radarCard', '#afdCard', '#satCard', '#quakeCard']) $(id).hidden = true;
   $('#alerts').innerHTML = '';
 }
 
@@ -1196,6 +1258,7 @@ on('#refresh', 'click', refresh);
 on('#radarRefresh', 'click', reloadRadar);
 on('#radarWide', 'click', radarWide);
 on('#radarPlay', 'click', toggleRadarLoop);
+on('#quakeReload', 'click', () => model && renderQuakes(model));
 on('#radarLocal', 'click', radarLocal);
 on('#satView', 'click', satClick);
 on('#satProduct', 'click', satClick);

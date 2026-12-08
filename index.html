@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Weather</title>
 <meta name="theme-color" content="#0b1d33">
-<meta name="app-version" content="2026-12-08k">
+<meta name="app-version" content="2026-12-08l">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Weather">
 <link rel="stylesheet" href="vendor/leaflet.css">
-<link rel="stylesheet" href="style.css?v=2026-12-08k">
+<link rel="stylesheet" href="style.css?v=2026-12-08l">
 </head>
 <body>
 
@@ -102,6 +102,18 @@
     </details>
   </section>
 
+  <section id="quakeCard" class="card" hidden>
+    <div class="card-head">
+      <h2>Earthquakes</h2>
+      <button id="quakeReload" type="button" class="link">Reload</button>
+    </div>
+    <h3 id="quakeNearHead" class="subhead">Within 100 miles</h3>
+    <ul id="quakeNear" class="quakes"></ul>
+    <h3 class="subhead">Worldwide: strongest in the last 24 hours</h3>
+    <ul id="quakeWorld" class="quakes"></ul>
+    <p class="muted small">Nearby list: every quake in the last 7 days, newest first. Worldwide list: magnitude 4.5 and up. Magnitudes and locations are preliminary and can change. Data: USGS Earthquake Hazards Program.</p>
+  </section>
+
   <footer class="muted small">
     Forecasts, observations, alerts and discussions: <a href="https://www.weather.gov" target="_blank" rel="noopener">National Weather Service</a> (NOAA).
     Place-name lookup: Open-Meteo geocoding and Zippopotam (coordinates only, no weather).
@@ -110,6 +122,6 @@
 </main>
 
 <script src="vendor/leaflet.js"></script>
-<script src="app.js?v=2026-12-08k"></script>
+<script src="app.js?v=2026-12-08l"></script>
 </body>
 </html>
